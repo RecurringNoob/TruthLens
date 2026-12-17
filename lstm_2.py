@@ -1,148 +1,69 @@
-# Install dependencies if not already installed
-# !pip install pandas scikit-learn tensorflow
+"""Lightweight LSTM variant (smaller model, optional reduced training set).
 
-import pandas as pd
-import numpy as np
-from sklearn.model_selection import train_test_split
-import tensorflow as tf
-from tensorflow.keras.models import Sequential
-from tensorflow.keras.layers import Embedding, LSTM, Dense, Dropout
-from tensorflow.keras.preprocessing.text import Tokenizer
-from tensorflow.keras.preprocessing.sequence import pad_sequences
+Run: python lstm_2.py [--train-fraction 0.5]
+The previous version always halved the training data. That is now an explicit
+option (default 1.0 = use all training data).
+"""
 import matplotlib.pyplot as plt
+import numpy as np
+from tensorflow.keras.callbacks import EarlyStopping
+from tensorflow.keras.layers import LSTM, Dense, Dropout, Embedding
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.preprocessing.sequence import pad_sequences
+from tensorflow.keras.preprocessing.text import Tokenizer
 
-# === Label mapping ===
-LABEL_MAP = {
-    "false": 0, "fake": 0, "FALSE": 0, "Fake": 0,
-    "true": 1, "real": 1, "TRUE": 1, "True": 1
-}
+from common import base_parser, load_dataframe, report, split_texts
 
-# === Step 1: Load and Prepare Data ===
-def load_and_prepare_text_data(csv_path):
-    # Read CSV with fallback for malformed rows
-    print("Loading data from", csv_path)
-    df = pd.read_csv(csv_path, engine='python', quoting=3, on_bad_lines='skip')
-    print(f"Loaded {len(df)} rows")
+VOCAB_SIZE, MAX_LEN = 20000, 128
 
-    # Normalize labels
-    df['normalized_label'] = df['label'].astype(str).str.lower().map(LABEL_MAP)
-    df = df[df['normalized_label'].notnull()]  # Remove rows with unknown labels
-    print(f"After label normalization: {len(df)} rows")
 
-    # Select data samples (limited to 20000 of each class for original dataset)
-    true_df = df[df['normalized_label'] == 1].head(20000)
-    fake_df = df[df['normalized_label'] == 0].head(20000)
-    selected_df = pd.concat([true_df, fake_df], ignore_index=True)
-    print(f"Selected {len(selected_df)} rows ({len(true_df)} true, {len(fake_df)} fake)")
+def main():
+    p = base_parser("Lightweight LSTM fake-news classifier")
+    p.add_argument("--train-fraction", type=float, default=1.0,
+                   help="fraction of the training split to use (for ablations)")
+    p.add_argument("--save", default="lstm_light_model.keras")
+    args = p.parse_args()
 
-    # Combine title + description
-    texts = selected_df['title'].fillna('') + ". " + selected_df['description'].fillna('')
-    labels = selected_df['normalized_label'].values
+    df = load_dataframe(args.csv, args.per_class, args.seed)
+    X_train, X_val, X_test, y_train, y_val, y_test = split_texts(df, args.seed)
 
-    return texts.tolist(), labels
+    if args.train_fraction < 1.0:
+        rng = np.random.default_rng(args.seed)
+        idx = rng.choice(len(X_train), int(len(X_train) * args.train_fraction), replace=False)
+        X_train, y_train = [X_train[i] for i in idx], y_train[idx]
+        print(f"Using {len(X_train)} training samples")
 
-# === Step 2: Tokenization and Padding ===
-def tokenize_and_pad(texts, vocab_size=5000, max_length=100):
-    print(f"Tokenizing with vocab size {vocab_size} and max length {max_length}")
-    tokenizer = Tokenizer(num_words=vocab_size, oov_token="<OOV>")
-    tokenizer.fit_on_texts(texts)
+    tok = Tokenizer(num_words=VOCAB_SIZE, oov_token="<OOV>")
+    tok.fit_on_texts(X_train)
+    enc = lambda t: pad_sequences(tok.texts_to_sequences(t), maxlen=MAX_LEN,
+                                  padding="post", truncating="post")
 
-    sequences = tokenizer.texts_to_sequences(texts)
-    padded = pad_sequences(sequences, maxlen=max_length, padding='post', truncating='post')
-    print(f"Padded shape: {padded.shape}")
+    model = Sequential([
+        Embedding(VOCAB_SIZE, 64),
+        LSTM(32, return_sequences=True),
+        Dropout(0.5),
+        LSTM(16),
+        Dropout(0.5),
+        Dense(1, activation="sigmoid"),
+    ])
+    model.compile(loss="binary_crossentropy", optimizer="adam", metrics=["accuracy"])
+    history = model.fit(enc(X_train), y_train, epochs=args.epochs, batch_size=32,
+                        validation_data=(enc(X_val), y_val),
+                        callbacks=[EarlyStopping(patience=2, restore_best_weights=True)])
 
-    return padded, tokenizer
+    y_pred = (model.predict(enc(X_test)).ravel() > 0.5).astype(int)
+    report(y_test, y_pred, "Lightweight LSTM")
 
-# === Step 3: Set up and run the pipeline ===
-# Update to your actual file path
-csv_path = "merged_news.csv"
-texts, labels = load_and_prepare_text_data(csv_path)
+    fig, ax = plt.subplots(1, 2, figsize=(12, 5))
+    for a, key in zip(ax, ["accuracy", "loss"]):
+        a.plot(history.history[key], label=f"train {key}")
+        a.plot(history.history[f"val_{key}"], label=f"val {key}")
+        a.set_xlabel("Epoch"); a.legend()
+    plt.tight_layout(); plt.savefig("training_history.png")
 
-X, tokenizer = tokenize_and_pad(texts, vocab_size=5000, max_length=100)
-y = np.array(labels)
+    model.save(args.save)
+    print("Model saved to", args.save)
 
-# Train/test split
-X_train_full, X_test, y_train_full, y_test = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)
 
-# Reduce training data by 50% to reduce accuracy
-sample_size = len(X_train_full) // 2
-print(f"Reducing training data from {len(X_train_full)} to {sample_size} samples")
-
-# Use random sampling to create a reduced training set
-np.random.seed(42)
-sampled_indices = np.random.choice(len(X_train_full), sample_size, replace=False)
-X_train = X_train_full[sampled_indices]
-y_train = y_train_full[sampled_indices]
-
-print(f"Training set shape: {X_train.shape}")
-print(f"Test set shape: {X_test.shape}")
-
-# === Step 4: Build LSTM Model ===
-model = Sequential([
-    Embedding(input_dim=5000, output_dim=64, input_length=100),  # Reduced from 128
-    LSTM(32, return_sequences=True),  # Reduced complexity
-    Dropout(0.5),
-    LSTM(16),  # Reduced from 32/64
-    Dropout(0.5),
-    Dense(1, activation='sigmoid')
-])
-
-model.compile(loss='binary_crossentropy', optimizer='adam', metrics=['accuracy'])
-print("Model summary:")
-model.summary()
-
-# === Step 5: Train Model ===
-print("Training model on reduced dataset...")
-history = model.fit(
-    X_train, y_train,
-    epochs=10,
-    validation_data=(X_test, y_test),
-    batch_size=32,
-    verbose=1
-)
-
-# === Step 6: Evaluate Model ===
-test_loss, test_accuracy = model.evaluate(X_test, y_test)
-print(f"Final test accuracy: {test_accuracy:.4f}")
-print(f"Final test loss: {test_loss:.4f}")
-
-# === Step 7: Plot Training History ===
-plt.figure(figsize=(12, 5))
-
-# Plot accuracy
-plt.subplot(1, 2, 1)
-plt.plot(history.history['accuracy'], label='Training Accuracy')
-plt.plot(history.history['val_accuracy'], label='Validation Accuracy')
-plt.title('Model Accuracy with Reduced Training Data')
-plt.xlabel('Epoch')
-plt.ylabel('Accuracy')
-plt.legend()
-
-# Plot loss
-plt.subplot(1, 2, 2)
-plt.plot(history.history['loss'], label='Training Loss')
-plt.plot(history.history['val_loss'], label='Validation Loss')
-plt.title('Model Loss with Reduced Training Data')
-plt.xlabel('Epoch')
-plt.ylabel('Loss')
-plt.legend()
-
-plt.tight_layout()
-plt.savefig('training_history.png')
-plt.show()
-
-# === Step 8: Make predictions on test data ===
-y_pred_prob = model.predict(X_test)
-y_pred = (y_pred_prob > 0.5).astype(int).flatten()
-
-# Calculate accuracy manually
-accuracy = np.mean(y_pred == y_test)
-print(f"Manual accuracy check: {accuracy:.4f}")
-
-# Examine misclassifications
-misclassified_indices = np.where(y_pred != y_test)[0]
-print(f"Number of misclassifications: {len(misclassified_indices)} out of {len(y_test)} ({len(misclassified_indices)/len(y_test):.2%})")
-
-# Save the model if needed
-model.save('fake_news_reduced_accuracy_model.h5')
-print("Model saved to fake_news_reduced_accuracy_model.h5")
+if __name__ == "__main__":
+    main()

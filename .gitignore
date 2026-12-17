@@ -24,3 +24,11 @@ __pycache__/
 .vscode/
 .DS_Store
 Thumbs.db
+# Models, outputs and secrets
+*.h5
+*.keras
+training_history.png
+news_articles.db
+.env
+.venv/
+.ipynb_checkpoints/

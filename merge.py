@@ -1,46 +1,81 @@
+"""Merge the scraped articles with the Kaggle Fake/True dataset.
+
+Usage:
+    python merge.py                        # scraped labels are NOT trusted
+    python merge.py --trust-scraped-labels # keep fact-check based labels
+
+Output columns include `label` (fake / real / unknown) and `label_source`
+(kaggle / scraped_factcheck / none) so noisy labels can be filtered later.
+"""
+import argparse
+import re
+from pathlib import Path
+
 import pandas as pd
 
-# Load your scraped articles
-scraped_df = pd.read_csv('news_articles_labeled.csv')
+# Kaggle "True.csv" articles start with e.g. "WASHINGTON (Reuters) - ", which
+# lets a model identify the class from the source alone. Strip it.
+DATELINE = re.compile(r"^\s*(?:[A-Z][A-Za-z.,'/ -]{0,60}?)?\(Reuters\)\s*[-\u2013\u2014]\s*")
 
-# Load Kaggle dataset
-kaggle_df = pd.read_csv('kaggle_dataset/Fake.csv')
-true_df = pd.read_csv('kaggle_dataset/True.csv')
 
-# Clean/standardize scraped data
-scraped_df = scraped_df.rename(columns={
-    'url': 'link',
-    'content': 'description'
-})
+def find_dir(name):
+    """Find a directory ignoring letter case (Kaggle_dataset vs kaggle_dataset)."""
+    for p in Path(".").iterdir():
+        if p.is_dir() and p.name.lower() == name.lower():
+            return p
+    raise SystemExit(f"Directory '{name}' not found (case-insensitive) in {Path('.').resolve()}")
 
-scraped_df['source'] = scraped_df.get('source', 'Scraped News')  # Ensure 'source' exists
-scraped_df['label'] = scraped_df.get('label', 'unknown')  # Ensure 'label' exists, default to 'unknown'
-scraped_df['scraped_at'] = scraped_df.get('scraped_at', pd.Timestamp.utcnow().isoformat())  # Ensure 'scraped_at' exists
 
-# If 'published' is missing, fill with current UTC time
-scraped_df['published'] = scraped_df['published'].fillna(pd.Timestamp.utcnow().strftime('%a, %d %b %Y %H:%M:%S GMT'))
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--scraped", default="news_articles_labeled.csv")
+    ap.add_argument("--kaggle-dir", default="Kaggle_dataset")
+    ap.add_argument("--out", default="merged_news.csv")
+    ap.add_argument("--trust-scraped-labels", action="store_true",
+                    help="keep fake/real labels from the fact-check matching step")
+    args = ap.parse_args()
 
-# Add missing columns from Kaggle dataset to scraped_df (if any, like 'subject')
-scraped_df['subject'] = scraped_df.get('subject', 'unknown')  # Kaggle has 'subject', so add it with default
+    now = pd.Timestamp.now(tz="UTC")
+    kdir = find_dir(args.kaggle_dir)
 
-# Ensure all Kaggle columns are present and standardized
-kaggle_df = kaggle_df.rename(columns={'text': 'description', 'date': 'published'})
-true_df = true_df.rename(columns={'text': 'description', 'date': 'published'})
+    # --- scraped data ---
+    scraped = pd.read_csv(args.scraped).rename(columns={"url": "link", "content": "description"})
+    for col, default in [("source", "Scraped News"), ("subject", "unknown"),
+                         ("scraped_at", now.isoformat())]:
+        if col not in scraped:
+            scraped[col] = default
+    scraped["published"] = scraped["published"].fillna(now.strftime("%a, %d %b %Y %H:%M:%S GMT"))
+    scraped["label"] = scraped["label"].fillna("unknown").astype(str).str.lower()
+    scraped["label"] = scraped["label"].replace({"true": "real"})
+    if args.trust_scraped_labels:
+        scraped["label_source"] = scraped["label"].map(
+            lambda x: "none" if x == "unknown" else "scraped_factcheck")
+    else:
+        scraped["label"] = "unknown"
+        scraped["label_source"] = "none"
 
-# Add missing columns to Kaggle datasets to match scraped_df
-for df in [kaggle_df, true_df]:
-    df['source'] = df.get('source', 'Kaggle News')
-    df['source_type'] = df.get('source_type', 'unknown')
-    df['scraped_at'] = df.get('scraped_at', pd.Timestamp.utcnow().isoformat())
-    df['fact_check_link'] = df.get('fact_check_link', '')
-    df['fact_check_verdict'] = df.get('fact_check_verdict', '')
+    # --- Kaggle data ---
+    fake = pd.read_csv(kdir / "Fake.csv")
+    real = pd.read_csv(kdir / "True.csv")
+    real["text"] = real["text"].astype(str).str.replace(DATELINE, "", regex=True)
+    for df, label in [(fake, "fake"), (real, "real")]:
+        df.rename(columns={"text": "description", "date": "published"}, inplace=True)
+        df["label"] = label
+        df["label_source"] = "kaggle"
+        df["source"] = "Kaggle News"
+        df["source_type"] = "unknown"
+        df["scraped_at"] = now.isoformat()
+        df["fact_check_link"] = ""
+        df["fact_check_verdict"] = ""
 
-# Assign labels to Kaggle datasets
-kaggle_df['label'] = 'fake'
-true_df['label'] = 'true'
+    merged = pd.concat([scraped, fake, real], ignore_index=True)
+    before = len(merged)
+    merged = merged.drop_duplicates(subset=["title", "description"]).reset_index(drop=True)
+    merged.to_csv(args.out, index=False)
 
-# Merge the dataframes
-merged_df = pd.concat([scraped_df, kaggle_df, true_df], ignore_index=True)
+    print(f"Wrote {args.out}: {len(merged)} rows ({before - len(merged)} duplicates removed)")
+    print(merged["label"].value_counts().to_string())
 
-# Save the merged dataframe to a new CSV file
-merged_df.to_csv('merged_news.csv', index=False)
+
+if __name__ == "__main__":
+    main()
