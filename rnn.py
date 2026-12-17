@@ -12,7 +12,7 @@ VOCAB_SIZE, MAX_LEN = 20000, 128
 
 def main():
     args = base_parser("SimpleRNN fake-news classifier").parse_args()
-    df = load_dataframe(args.csv, args.per_class, args.seed)
+    df = load_dataframe(args.csv, args.per_class, args.seed, scrub=not args.no_scrub)
     X_train, X_val, X_test, y_train, y_val, y_test = split_texts(df, args.seed)
 
     tok = Tokenizer(num_words=VOCAB_SIZE, oov_token="<OOV>")

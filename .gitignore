@@ -32,3 +32,8 @@ news_articles.db
 .env
 .venv/
 .ipynb_checkpoints/
+
+# Generated
+*.joblib
+results.md
+label_sheet.csv

@@ -35,7 +35,7 @@ def main():
     p.set_defaults(epochs=3, per_class=10000)
     args = p.parse_args()
 
-    df = load_dataframe(args.csv, args.per_class, args.seed)
+    df = load_dataframe(args.csv, args.per_class, args.seed, scrub=not args.no_scrub)
     X_train, X_val, X_test, y_train, y_val, y_test = split_texts(df, args.seed)
 
     tok = BertTokenizerFast.from_pretrained(MODEL_NAME)

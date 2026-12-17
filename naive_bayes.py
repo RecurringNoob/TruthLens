@@ -7,7 +7,7 @@ from common import base_parser, load_dataframe, report, split_texts
 
 def main():
     args = base_parser("Naive Bayes fake-news baseline").parse_args()
-    df = load_dataframe(args.csv, args.per_class, args.seed)
+    df = load_dataframe(args.csv, args.per_class, args.seed, scrub=not args.no_scrub)
     X_train, X_val, X_test, y_train, y_val, y_test = split_texts(df, args.seed)
 
     # Fit the vectorizer on training data only.

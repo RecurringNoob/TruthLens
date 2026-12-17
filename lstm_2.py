@@ -24,7 +24,7 @@ def main():
     p.add_argument("--save", default="lstm_light_model.keras")
     args = p.parse_args()
 
-    df = load_dataframe(args.csv, args.per_class, args.seed)
+    df = load_dataframe(args.csv, args.per_class, args.seed, scrub=not args.no_scrub)
     X_train, X_val, X_test, y_train, y_val, y_test = split_texts(df, args.seed)
 
     if args.train_fraction < 1.0:

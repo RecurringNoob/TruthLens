@@ -13,7 +13,7 @@ VOCAB_SIZE, MAX_LEN = 20000, 128
 
 def main():
     args = base_parser("Stacked LSTM fake-news classifier").parse_args()
-    df = load_dataframe(args.csv, args.per_class, args.seed)
+    df = load_dataframe(args.csv, args.per_class, args.seed, scrub=not args.no_scrub)
     X_train, X_val, X_test, y_train, y_val, y_test = split_texts(df, args.seed)
 
     # Fit the tokenizer on training data only (no leakage from val/test).

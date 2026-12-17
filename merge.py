@@ -3,6 +3,7 @@
 Usage:
     python merge.py                        # scraped labels are NOT trusted
     python merge.py --trust-scraped-labels # keep fact-check based labels
+    python merge.py --human-labels label_sheet.csv  # add hand-checked labels
 
 Output columns include `label` (fake / real / unknown) and `label_source`
 (kaggle / scraped_factcheck / none) so noisy labels can be filtered later.
@@ -33,6 +34,8 @@ def main():
     ap.add_argument("--out", default="merged_news.csv")
     ap.add_argument("--trust-scraped-labels", action="store_true",
                     help="keep fake/real labels from the fact-check matching step")
+    ap.add_argument("--human-labels",
+                    help="CSV from make_label_sheet.py with a filled `human_label` column")
     args = ap.parse_args()
 
     now = pd.Timestamp.now(tz="UTC")
@@ -53,6 +56,16 @@ def main():
     else:
         scraped["label"] = "unknown"
         scraped["label_source"] = "none"
+
+    if args.human_labels:  # hand-checked labels override everything else
+        h = pd.read_csv(args.human_labels)
+        h["human_label"] = h["human_label"].astype(str).str.strip().str.lower().replace({"true": "real"})
+        h = h[h["human_label"].isin(["fake", "real"]) & h["link"].notna() & (h["link"] != "")]
+        mapping = h.drop_duplicates("link", keep="last").set_index("link")["human_label"].to_dict()
+        hit = scraped["link"].isin(mapping)
+        scraped.loc[hit, "label"] = scraped.loc[hit, "link"].map(mapping)
+        scraped.loc[hit, "label_source"] = "human"
+        print(f"Applied {int(hit.sum())} human labels")
 
     # --- Kaggle data ---
     fake = pd.read_csv(kdir / "Fake.csv")
