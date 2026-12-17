@@ -1,0 +1,26 @@
+# Virtual environment
+fakenewsdetection/
+
+# Datasets (avoid bloating Git or hitting GitHub's 100MB limit)
+Kaggle_dataset/
+*.csv
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Trained ML/DL model weights (if you save BERT/LSTM/RNN models)
+*.h5
+*.pt
+*.pth
+*.bin
+*.pkl
+*.joblib
+*.safetensors
+
+# Environment variables & editor/OS files
+.env
+.vscode/
+.DS_Store
+Thumbs.db
